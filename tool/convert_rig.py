@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Convert an upstream TTF1 rig into a glTF binary (.glb) for flutter_scene.
 
+Also writes `<stem>.meta.json` next to the GLB with joint names and base64
+`weld` indices (drawn vertex -> seamless skin vertex) for muscle painting.
+
 Usage:
   python3 tool/convert_rig.py <upstream>/data/rigs/body-palm-male \
       <upstream>/data/skins/male.jpg assets/rigs/body-palm-male.glb
 """
+import base64
 import json
 import os
 import struct
@@ -283,6 +287,18 @@ def convert(rig_prefix, skin_jpg, out_path):
         f.write(struct.pack('<I4s', len(builder.bin), b'BIN\x00'))
         f.write(builder.bin)
     print('wrote', out_path, len(builder.bin), 'bytes bin,', total, 'bytes glb')
+
+    meta_path = os.path.splitext(out_path)[0] + '.meta.json'
+    meta = {
+        'rig': rig_name,
+        'joints': joints,
+        'drawnCount': int(drawn_count),
+        'skinCount': int(skin_count),
+        'weld': base64.b64encode(weld.astype('<u2').tobytes()).decode('ascii'),
+    }
+    with open(meta_path, 'w') as f:
+        json.dump(meta, f, separators=(',', ':'))
+    print('wrote', meta_path)
 
 
 if __name__ == '__main__':

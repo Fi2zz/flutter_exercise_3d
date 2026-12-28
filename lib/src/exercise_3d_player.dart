@@ -6,70 +6,30 @@ import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
+import 'exercise_3d_controller.dart';
+import 'exercise_scene_content.dart';
 import 'skin_pose.dart';
 import 'ttf_clip.dart';
 
-const _rigAsset = 'packages/flutter_exercise_3d/assets/rigs/body-palm-male.glb';
-const _clipAsset =
-    'packages/flutter_exercise_3d/assets/clips/bodyweight-squat-male.bin';
+export 'exercise_3d_controller.dart';
 
-/// Playback state shared between the 3D view and the demo controls.
-class Exercise3DController extends ChangeNotifier {
-  bool _playing = true;
-  double _frame = 0;
-  double _speed = 1;
-  Map<String, double> _weights = const {'good': 1};
-  int frames = 0;
-  int fps = 30;
+const String _kPackage = 'flutter_exercise_3d';
 
-  bool get playing => _playing;
-  double get frame => _frame;
-  double get speed => _speed;
-  Map<String, double> get weights => _weights;
-  double get progress => frames <= 1 ? 0 : (_frame % frames) / (frames - 1);
-
-  set playing(bool value) {
-    if (_playing == value) return;
-    _playing = value;
-    notifyListeners();
-  }
-
-  set speed(double value) {
-    if (_speed == value) return;
-    _speed = value;
-    notifyListeners();
-  }
-
-  void toggle() => playing = !playing;
-
-  void configure({required int frames, required int fps}) {
-    this.frames = frames;
-    this.fps = fps;
-    notifyListeners();
-  }
-
-  void setWeights(Map<String, double> weights) {
-    _weights = Map.unmodifiable(weights);
-    notifyListeners();
-  }
-
-  void seek(double frame) {
-    _frame = frames <= 0 ? 0 : frame.clamp(0, frames - 1).toDouble();
-    notifyListeners();
-  }
-
-  void advance(double dt) {
-    if (frames <= 0 || !_playing) return;
-    _frame = (_frame + dt * fps * _speed) % frames;
-    notifyListeners();
-  }
-}
-
-/// Loads the single bundled rig + clip and renders it with flutter_scene.
+/// Renders one upstream exercise clip + rig (and its equipment) with
+/// flutter_scene, driven by [SkinPose] and an [Exercise3DController].
 class Exercise3DPlayer extends StatefulWidget {
-  const Exercise3DPlayer({super.key, this.controller});
+  const Exercise3DPlayer({
+    super.key,
+    this.controller,
+    this.exerciseId = 'bodyweight-squat',
+    this.sex = 'male',
+  });
 
   final Exercise3DController? controller;
+  final String exerciseId;
+
+  /// `'male'` or `'female'`.
+  final String sex;
 
   @override
   State<Exercise3DPlayer> createState() => _Exercise3DPlayerState();
@@ -82,105 +42,113 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
   Exercise3DController? _fallbackController;
 
   Scene? _scene;
+  ExerciseSceneContent? _content;
   SkinPose? _pose;
-  List<Node> _joints = const [];
-  final vm.Matrix4 _scratch = vm.Matrix4.identity();
+  TtfClip? _clip;
   Ticker? _ticker;
   Object? _error;
   bool _loading = true;
+  int _loadToken = 0;
+
   double _azimuth = 0.73;
   double _polar = 0.18;
   double _distance = 4.6;
+  double _homeAzimuth = 0.73;
+  double _homePolar = 0.18;
   vm.Vector3 _center = vm.Vector3(0, 0.9, 0);
+  double _viewportAspect = 0.55;
+  Map<String, dynamic>? _homeFraming;
+  String? _appliedMistakeId;
+  bool _appliedWrong = true;
+
+  // Camera transition state (upstream `go` over 0.44s).
+  vm.Vector3? _camMoveFromCenter;
+  vm.Vector3? _camMoveToCenter;
+  double _camMoveFromAzimuth = 0;
+  double _camMoveToAzimuth = 0;
+  double _camMoveFromPolar = 0;
+  double _camMoveToPolar = 0;
+  double _camMoveFromDistance = 0;
+  double _camMoveToDistance = 0;
+  double _camMoveTime = 0;
+  bool _camMoving = false;
+  double _lastTickElapsed = -1;
 
   @override
   void initState() {
     super.initState();
+    _controller.addListener(_onControllerChanged);
     _load();
+    _ticker = createTicker(_onTick)..start();
+  }
+
+  @override
+  void didUpdateWidget(covariant Exercise3DPlayer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      (oldWidget.controller ?? _fallbackController)?.removeListener(_onControllerChanged);
+      _controller.addListener(_onControllerChanged);
+    }
+    if (oldWidget.exerciseId != widget.exerciseId || oldWidget.sex != widget.sex) {
+      _teardownScene();
+      _loading = true;
+      _error = null;
+      _load();
+    }
+  }
+
+  void _teardownScene() {
+    final scene = _scene;
+    if (scene != null) {
+      _content?.dispose(scene);
+      scene.dispose();
+    }
+    _scene = null;
+    _content = null;
+    _pose = null;
+    _clip = null;
   }
 
   Future<void> _load() async {
+    final token = ++_loadToken;
     try {
-      final rigData = await rootBundle.load(_rigAsset);
-      final clipData = await rootBundle.load(_clipAsset);
-      final clip = TtfClip.parse(clipData.buffer.asUint8List());
-      if (clip.rig != 'body-palm-male') {
-        throw FormatException('Unexpected rig ${clip.rig}');
-      }
-      final rig = await Node.fromGlbBytes(rigData.buffer.asUint8List());
-      final joints = <Node>[];
-      for (final name in [
-        'pelvis',
-        'chest',
-        'head',
-        'thighL',
-        'shinL',
-        'footL',
-        'upperL',
-        'fore0L',
-        'fore1L',
-        'fore2L',
-        'gripL',
-        'thighR',
-        'shinR',
-        'footR',
-        'upperR',
-        'fore0R',
-        'fore1R',
-        'fore2R',
-        'gripR',
-      ]) {
-        final node = rig.getChildByName(name);
-        if (node == null) throw StateError('Missing joint $name');
-        joints.add(node);
-      }
+      final clipAsset =
+          'packages/$_kPackage/assets/clips/${widget.exerciseId}-${widget.sex}.bin';
+      final clipData = await rootBundle.load(clipAsset);
+      final clip = TtfClip.parse(clipData.buffer.asUint8List(clipData.offsetInBytes, clipData.lengthInBytes));
       final pose = SkinPose(clip);
+
       final scene = Scene();
-      scene.add(rig);
-      final cam = clip.camera;
-      if (cam != null) {
-        final c = cam['center'] as List;
-        final from = cam['from'] as List;
-        _center = vm.Vector3(
-          (c[0] as num).toDouble(),
-          (c[1] as num).toDouble(),
-          (c[2] as num).toDouble(),
-        );
-        final dir = vm.Vector3(
-          (from[0] as num).toDouble(),
-          (from[1] as num).toDouble(),
-          (from[2] as num).toDouble(),
-        ).normalized();
-        _azimuth = math.atan2(dir.x, dir.z);
-        _polar = math.asin(dir.y.clamp(-1.0, 1.0));
-        final height = (cam['height'] as num).toDouble();
-        final width = (cam['width'] as num).toDouble();
-        _distance =
-            math.max(height, width / 0.55) / (2 * math.tan(15 * math.pi / 180));
+      final content = await ExerciseSceneContent.load(
+        scene: scene,
+        clip: clip,
+        pose: pose,
+      );
+      if (!mounted || token != _loadToken) {
+        scene.dispose();
+        return;
       }
-      if (!mounted) return;
+
       setState(() {
         _scene = scene;
+        _content = content;
         _pose = pose;
-        _joints = joints;
+        _clip = clip;
         _loading = false;
+        _error = null;
       });
-      _controller.configure(frames: clip.frames, fps: clip.fps);
-      _controller.addListener(_onControllerChanged);
-      _applyPose(0);
-      _ticker = createTicker((elapsed) {
-        final dt = elapsed.inMicroseconds / 1e6;
-        final delta = dt - (_lastElapsed);
-        _lastElapsed = dt;
-        if (delta > 0 && delta < 0.25) {
-          final before = _controller.frame;
-          _controller.advance(delta);
-          if (before != _controller.frame) _applyPose(_controller.frame);
-        }
-      })..start();
+      _applyCameraHeader(clip.camera);
+      _appliedMistakeId = _controller.mistakeId;
+      _appliedWrong = _controller.wrong;
+      _controller
+        ..resetForm()
+        ..clearLoop()
+        ..seek(0)
+        ..configure(frames: pose.frames, fps: clip.fps, rushes: pose.rushes);
+      _applyPose(_controller.frame);
     } catch (error, stack) {
-      debugPrint('load failed: $error\n$stack');
-      if (!mounted) return;
+      debugPrint('Exercise3DPlayer load failed: $error\n$stack');
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _error = error;
         _loading = false;
@@ -188,31 +156,129 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
     }
   }
 
-  double _lastElapsed = 0;
+  void _applyCameraHeader(Map<String, dynamic>? cam) {
+    if (cam == null) return;
+    final c = cam['center'] as List;
+    final from = cam['from'] as List;
+    _center = vm.Vector3(
+      (c[0] as num).toDouble(),
+      (c[1] as num).toDouble(),
+      (c[2] as num).toDouble(),
+    );
+    final dir = vm.Vector3(
+      (from[0] as num).toDouble(),
+      (from[1] as num).toDouble(),
+      (from[2] as num).toDouble(),
+    ).normalized();
+    _azimuth = math.atan2(dir.x, dir.z);
+    _polar = math.asin(dir.y.clamp(-1.0, 1.0));
+    _homeFraming = cam;
+    _applyFramingDistance(cam);
+    _homeAzimuth = _azimuth;
+    _homePolar = _polar;
+    _camMoving = false;
+  }
+
+  void _applyFramingDistance(Map<String, dynamic> cam) {
+    final height = (cam['height'] as num).toDouble();
+    final width = (cam['width'] as num).toDouble();
+    final tall = math.max(height, width / _viewportAspect);
+    _distance = tall / (2 * math.tan(15 * math.pi / 180));
+  }
+
+  void _onTick(Duration elapsed) {
+    final nowSec = elapsed.inMicroseconds / 1e6;
+    final dt = _lastTickElapsed < 0 ? 0.0 : nowSec - _lastTickElapsed;
+    _lastTickElapsed = nowSec;
+
+    if (dt > 0 && dt < 0.25) {
+      _controller.advance(dt);
+      if (_camMoving) {
+        _camMoveTime += dt;
+        final t = (_camMoveTime / 0.44).clamp(0.0, 1.0);
+        final e = t * t * (3 - 2 * t);
+        _center = _lerpVec(_camMoveFromCenter!, _camMoveToCenter!, e);
+        _azimuth = _camMoveFromAzimuth + (_camMoveToAzimuth - _camMoveFromAzimuth) * e;
+        _polar = _camMoveFromPolar + (_camMoveToPolar - _camMoveFromPolar) * e;
+        _distance = _camMoveFromDistance + (_camMoveToDistance - _camMoveFromDistance) * e;
+        if (t >= 1) _camMoving = false;
+      }
+    }
+    _applyPose(_controller.frame);
+  }
 
   void _onControllerChanged() {
-    if (_pose != null) {
-      _applyPose(_controller.frame);
-      setState(() {});
+    if (!mounted || _content == null) return;
+    if (_controller.mistakeId != _appliedMistakeId ||
+        _controller.wrong != _appliedWrong) {
+      _appliedMistakeId = _controller.mistakeId;
+      _appliedWrong = _controller.wrong;
+      _updateGuideCamera();
     }
+    _applyPose(_controller.frame);
+  }
+
+  void _updateGuideCamera() {
+    final clip = _clip;
+    if (clip == null) return;
+    final mistake = _appliedMistakeId;
+    final guide = mistake != null ? clip.guides[mistake] : null;
+    final framing = guide ?? _homeFraming;
+    if (framing == null) return;
+    _startCameraMoveTo(framing);
+  }
+
+  void _startCameraMoveTo(Map<String, dynamic> framing) {
+    final c = framing['center'] as List;
+    final from = framing['from'] as List;
+    final targetCenter = vm.Vector3(
+      (c[0] as num).toDouble(),
+      (c[1] as num).toDouble(),
+      (c[2] as num).toDouble(),
+    );
+    final dir = vm.Vector3(
+      (from[0] as num).toDouble(),
+      (from[1] as num).toDouble(),
+      (from[2] as num).toDouble(),
+    ).normalized();
+    final toAzimuth = math.atan2(dir.x, dir.z);
+    final toPolar = math.asin(dir.y.clamp(-1.0, 1.0));
+    final height = (framing['height'] as num).toDouble();
+    final width = (framing['width'] as num).toDouble();
+    final toDistance =
+        math.max(height, width / _viewportAspect) / (2 * math.tan(15 * math.pi / 180));
+
+    // Shortest angular path for azimuth.
+    var deltaAz = (toAzimuth - _azimuth) % (2 * math.pi);
+    if (deltaAz > math.pi) deltaAz -= 2 * math.pi;
+
+    _camMoveFromCenter = _center.clone();
+    _camMoveToCenter = targetCenter;
+    _camMoveFromAzimuth = _azimuth;
+    _camMoveToAzimuth = _azimuth + deltaAz;
+    _camMoveFromPolar = _polar;
+    _camMoveToPolar = toPolar;
+    _camMoveFromDistance = _distance;
+    _camMoveToDistance = toDistance;
+    _camMoveTime = 0;
+    _camMoving = true;
   }
 
   void _applyPose(double frame) {
     final pose = _pose;
-    if (pose == null) return;
+    final content = _content;
+    if (pose == null || content == null) return;
     pose.pose(frame.floor(), _controller.weights);
-    for (var i = 0; i < _joints.length; i++) {
-      pose.writeJointMatrix(i, _scratch);
-      // Never mutate localTransform in place; flutter_scene caches it.
-      _joints[i].localTransform = _scratch.clone();
-    }
+    content.updateJointsAndEquipment();
   }
 
   @override
   void dispose() {
+    _loadToken++;
     _ticker?.dispose();
     _controller.removeListener(_onControllerChanged);
-    _scene?.dispose();
+    _teardownScene();
+    _fallbackController?.dispose();
     super.dispose();
   }
 
@@ -242,21 +308,53 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
         ),
       );
     }
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onPanUpdate: (details) {
-        setState(() {
-          _azimuth -= details.delta.dx * 0.012;
-          _polar = (_polar + details.delta.dy * 0.012).clamp(-1.2, 1.2);
-        });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth > 0 && constraints.maxHeight > 0) {
+          final aspect = constraints.maxWidth / constraints.maxHeight;
+          if ((aspect - _viewportAspect).abs() > 0.02) {
+            _viewportAspect = aspect;
+            final framing = (_appliedMistakeId != null &&
+                    _clip?.guides[_appliedMistakeId] != null)
+                ? _clip!.guides[_appliedMistakeId]!
+                : _homeFraming;
+            if (framing != null) {
+              final height = (framing['height'] as num).toDouble();
+              final width = (framing['width'] as num).toDouble();
+              _distance = math.max(height, width / aspect) /
+                  (2 * math.tan(15 * math.pi / 180));
+            }
+          }
+        }
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanUpdate: (details) {
+            _camMoving = false;
+            _azimuth -= details.delta.dx * 0.012;
+            _polar = (_polar + details.delta.dy * 0.012).clamp(-1.2, 1.2);
+          },
+          onDoubleTap: () {
+            _camMoving = false;
+            _azimuth = _homeAzimuth;
+            _polar = _homePolar;
+            _center = _homeFraming != null
+                ? vm.Vector3(
+                    ((_homeFraming!['center'] as List)[0] as num).toDouble(),
+                    ((_homeFraming!['center'] as List)[1] as num).toDouble(),
+                    ((_homeFraming!['center'] as List)[2] as num).toDouble(),
+                  )
+                : _center;
+            if (_homeFraming != null) _applyFramingDistance(_homeFraming!);
+          },
+          child: SceneView(_scene!, cameraBuilder: (_) => _camera()),
+        );
       },
-      onDoubleTap: () {
-        setState(() {
-          _azimuth = 0.73;
-          _polar = 0.18;
-        });
-      },
-      child: SceneView(_scene!, cameraBuilder: (_) => _camera()),
     );
   }
+
+  static vm.Vector3 _lerpVec(vm.Vector3 a, vm.Vector3 b, double t) => vm.Vector3(
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t,
+        a.z + (b.z - a.z) * t,
+      );
 }

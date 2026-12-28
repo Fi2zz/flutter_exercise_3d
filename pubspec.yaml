@@ -22,3 +22,7 @@ flutter:
   assets:
     - assets/rigs/
     - assets/clips/
+    - assets/equipment/
+    - assets/licenses/
+    - assets/catalog.json
+    - assets/steps.json

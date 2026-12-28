@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/scheduler.dart';
@@ -7,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
+import 'skin_pose.dart';
 import 'ttf_clip.dart';
 
 const _rigAsset = 'packages/flutter_exercise_3d/assets/rigs/body-palm-male.glb';
@@ -18,12 +18,14 @@ class Exercise3DController extends ChangeNotifier {
   bool _playing = true;
   double _frame = 0;
   double _speed = 1;
+  Map<String, double> _weights = const {'good': 1};
   int frames = 0;
   int fps = 30;
 
   bool get playing => _playing;
   double get frame => _frame;
   double get speed => _speed;
+  Map<String, double> get weights => _weights;
   double get progress => frames <= 1 ? 0 : (_frame % frames) / (frames - 1);
 
   set playing(bool value) {
@@ -43,6 +45,11 @@ class Exercise3DController extends ChangeNotifier {
   void configure({required int frames, required int fps}) {
     this.frames = frames;
     this.fps = fps;
+    notifyListeners();
+  }
+
+  void setWeights(Map<String, double> weights) {
+    _weights = Map.unmodifiable(weights);
     notifyListeners();
   }
 
@@ -75,9 +82,8 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
   Exercise3DController? _fallbackController;
 
   Scene? _scene;
-  TtfClip? _clip;
+  SkinPose? _pose;
   List<Node> _joints = const [];
-  final Float32List _pose = Float32List(12 * 19);
   final vm.Matrix4 _scratch = vm.Matrix4.identity();
   Ticker? _ticker;
   Object? _error;
@@ -128,6 +134,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
         if (node == null) throw StateError('Missing joint $name');
         joints.add(node);
       }
+      final pose = SkinPose(clip);
       final scene = Scene();
       scene.add(rig);
       final cam = clip.camera;
@@ -154,7 +161,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
       if (!mounted) return;
       setState(() {
         _scene = scene;
-        _clip = clip;
+        _pose = pose;
         _joints = joints;
         _loading = false;
       });
@@ -184,35 +191,19 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
   double _lastElapsed = 0;
 
   void _onControllerChanged() {
-    if (_clip != null) {
+    if (_pose != null) {
       _applyPose(_controller.frame);
       setState(() {});
     }
   }
 
   void _applyPose(double frame) {
-    final clip = _clip;
-    if (clip == null) return;
-    final n = _joints.length;
-    clip.sampleGood(frame.floor(), n, _pose);
-    for (var i = 0; i < n; i++) {
-      final k = 12 * i;
-      _scratch.setEntry(0, 0, _pose[k]);
-      _scratch.setEntry(0, 1, _pose[k + 1]);
-      _scratch.setEntry(0, 2, _pose[k + 2]);
-      _scratch.setEntry(0, 3, _pose[k + 3]);
-      _scratch.setEntry(1, 0, _pose[k + 4]);
-      _scratch.setEntry(1, 1, _pose[k + 5]);
-      _scratch.setEntry(1, 2, _pose[k + 6]);
-      _scratch.setEntry(1, 3, _pose[k + 7]);
-      _scratch.setEntry(2, 0, _pose[k + 8]);
-      _scratch.setEntry(2, 1, _pose[k + 9]);
-      _scratch.setEntry(2, 2, _pose[k + 10]);
-      _scratch.setEntry(2, 3, _pose[k + 11]);
-      _scratch.setEntry(3, 0, 0);
-      _scratch.setEntry(3, 1, 0);
-      _scratch.setEntry(3, 2, 0);
-      _scratch.setEntry(3, 3, 1);
+    final pose = _pose;
+    if (pose == null) return;
+    pose.pose(frame.floor(), _controller.weights);
+    for (var i = 0; i < _joints.length; i++) {
+      pose.writeJointMatrix(i, _scratch);
+      // Never mutate localTransform in place; flutter_scene caches it.
       _joints[i].localTransform = _scratch.clone();
     }
   }

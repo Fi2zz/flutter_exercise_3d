@@ -15,18 +15,55 @@ class MuscleShare {
 }
 
 class MistakeInfo {
-  const MistakeInfo({required this.id, required this.region, required this.label});
+  const MistakeInfo({
+    required this.id,
+    required this.region,
+    required this.label,
+    this.labelZh,
+  });
 
   factory MistakeInfo.fromJson(Map<String, dynamic> json) => MistakeInfo(
         id: json['id'] as String,
         region: json['region'] as String,
         label: json['label'] as String,
+        labelZh: json['labelZh'] as String?,
       );
 
   final String id;
   final String region;
   final String label;
+  final String? labelZh;
+
+  String get displayLabel => labelZh ?? label;
 }
+
+/// Chinese display names for upstream muscle group names (English kept in tooltip/original field).
+String muscleNameZh(String name) => _muscleZh[name] ?? name;
+
+const Map<String, String> _muscleZh = {
+  'Quads': '股四头肌',
+  'Glutes': '臀肌',
+  'Adductors': '内收肌',
+  'Hamstrings': '腘绳肌',
+  'Lower Back': '下背部',
+  'Chest': '胸部',
+  'Triceps': '肱三头肌',
+  'Front Delts': '前三角',
+  'Side Delts': '中三角',
+  'Rear Delts': '后三角',
+  'Core': '核心',
+  'Lats': '背阔肌',
+  'Upper Back': '上背部',
+  'Biceps': '肱二头肌',
+  'Forearms': '前臂',
+  'Traps': '斜方肌',
+  'Calves': '小腿',
+  'Abductors': '外展肌',
+  'Hip Flexors': '髋屈肌',
+  'Tibialis': '胫骨前肌',
+  'Obliques': '腹斜肌',
+  'Neck': '颈部',
+};
 
 class ExerciseInfo {
   const ExerciseInfo({

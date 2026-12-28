@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 import 'package:flutter_scene/scene.dart';
@@ -18,6 +19,7 @@ class ExerciseSceneContent {
     required this.root,
     required this.bodyRoot,
     required this.bodyMeshNode,
+    required this.glbBytes,
     required this.pose,
     required this.joints,
     required this.barProps,
@@ -31,6 +33,10 @@ class ExerciseSceneContent {
 
   /// Node carrying the skinned body mesh (used for custom materials/attributes).
   final Node bodyMeshNode;
+
+  /// Original rig GLB bytes (used for CPU skin topology/positions).
+  final Uint8List glbBytes;
+
   final SkinPose pose;
   final List<Node> joints;
   final List<Node> barProps;
@@ -51,7 +57,7 @@ class ExerciseSceneContent {
     final b = bundle ?? rootBundle;
     final eqLib = equipmentLibrary ?? EquipmentLibrary(bundle: b, package: package);
 
-    Future<Node> glbFuture = _loadRigBody(clip.rig, b, package);
+    final glbFuture = _loadRigGlb(clip.rig, b, package);
 
     // Collect equipment names up front and load them concurrently.
     final eqNames = <String>{
@@ -64,7 +70,8 @@ class ExerciseSceneContent {
       for (final name in eqNames) eqLib.load(name).then((data) => MapEntry(name, data)),
     ]);
 
-    final bodyRoot = await glbFuture;
+    final glbBytes = await glbFuture;
+    final bodyRoot = await Node.fromGlbBytes(glbBytes);
     final eqList = await eqFutures;
     final eqMap = {for (final e in eqList) e.key: e.value};
 
@@ -155,6 +162,7 @@ class ExerciseSceneContent {
       root: group,
       bodyRoot: bodyRoot,
       bodyMeshNode: meshNode,
+      glbBytes: glbBytes,
       pose: pose,
       joints: joints,
       barProps: barProps,
@@ -166,13 +174,13 @@ class ExerciseSceneContent {
     return content;
   }
 
-  static Future<Node> _loadRigBody(
+  static Future<Uint8List> _loadRigGlb(
     String rig,
     AssetBundle bundle,
     String package,
   ) async {
     final data = await bundle.load('packages/$package/assets/rigs/$rig.glb');
-    return Node.fromGlbBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   }
 
   final vm.Matrix4 _scratch = vm.Matrix4.identity();

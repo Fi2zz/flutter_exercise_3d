@@ -10,10 +10,14 @@ class Exercise3DDemoPage extends StatefulWidget {
     super.key,
     this.initialExerciseId = 'bodyweight-squat',
     this.initialSex = 'male',
+    this.initialMistakeId,
+    this.initialMistakeWrong = true,
   });
 
   final String initialExerciseId;
   final String initialSex;
+  final String? initialMistakeId;
+  final bool initialMistakeWrong;
 
   @override
   State<Exercise3DDemoPage> createState() => _Exercise3DDemoPageState();
@@ -25,6 +29,8 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
   Object? _catalogError;
   late String _exerciseId = widget.initialExerciseId;
   late String _sex = widget.initialSex;
+  int _selectedMuscle = 0;
+  bool _muscleHighlightEnabled = true;
 
   @override
   void initState() {
@@ -40,7 +46,28 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
       setState(() {
         _exerciseId = widget.initialExerciseId;
         _sex = widget.initialSex;
+        _selectedMuscle = 0;
+        _muscleHighlightEnabled = true;
       });
+    }
+    if (oldWidget.initialMistakeId != widget.initialMistakeId ||
+        oldWidget.initialMistakeWrong != widget.initialMistakeWrong) {
+      _applyInitialMistake();
+    }
+  }
+
+  void _applyInitialMistake() {
+    final ex = _currentExercise;
+    final id = widget.initialMistakeId;
+    if (ex == null || id == null) {
+      _controller.compare(null);
+      return;
+    }
+    for (final m in ex.mistakes) {
+      if (m.id == id) {
+        _controller.compare(m, wrong: widget.initialMistakeWrong);
+        return;
+      }
     }
   }
 
@@ -49,6 +76,7 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
       final catalog = await ExerciseCatalog.load();
       if (!mounted) return;
       setState(() => _catalog = catalog);
+      if (widget.initialMistakeId != null) _applyInitialMistake();
     } catch (e) {
       if (!mounted) return;
       setState(() => _catalogError = e);
@@ -150,8 +178,13 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
                 controller: _controller,
                 exerciseId: _exerciseId,
                 sex: _sex,
+                exerciseInfo: current,
+                selectedMuscle: _selectedMuscle,
+                muscleHighlightEnabled: _muscleHighlightEnabled,
               ),
             ),
+            if (current != null) _mistakeRow(current),
+            if (current != null) _muscleRow(current),
             if (_catalog != null) _phaseTimeline(),
             _controls(),
           ],
@@ -172,7 +205,12 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
             CupertinoActionSheetAction(
               onPressed: () {
                 Navigator.of(context).pop();
-                setState(() => _exerciseId = e.id);
+                _controller.compare(null);
+                setState(() {
+                  _exerciseId = e.id;
+                  _selectedMuscle = 0;
+                  _muscleHighlightEnabled = true;
+                });
               },
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -191,6 +229,145 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
           isDefaultAction: true,
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
+        ),
+      ),
+    );
+  }
+
+  Widget _mistakeRow(ExerciseInfo exercise) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        final selectedId = _controller.mistakeId;
+        MistakeInfo? selectedMistake;
+        for (final m in exercise.mistakes) {
+          if (m.id == selectedId) selectedMistake = m;
+        }
+        return SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+            children: [
+              _chip(
+                label: '正确动作',
+                selected: selectedId == null,
+                selectedColor: const Color(0xFF03A66C),
+                onTap: () => _controller.compare(null),
+              ),
+              for (final m in exercise.mistakes) ...[
+                const SizedBox(width: 6),
+                _chip(
+                  label: m.displayLabel,
+                  selected: selectedId == m.id,
+                  selectedColor: selectedId == m.id && !_controller.wrong
+                      ? const Color(0xFF03A66C)
+                      : const Color(0xFFE5342A),
+                  onTap: () {
+                    if (selectedId == m.id) {
+                      _controller.compare(m, wrong: !_controller.wrong);
+                    } else {
+                      _controller.compare(m, wrong: true);
+                    }
+                  },
+                ),
+              ],
+              if (selectedMistake != null) ...[
+                const SizedBox(width: 6),
+                _chip(
+                  label: _controller.wrong ? '切换看正确(绿)' : '切换看错误(红)',
+                  selected: false,
+                  onTap: () => _controller.compare(
+                    selectedMistake,
+                    wrong: !_controller.wrong,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _muscleRow(ExerciseInfo exercise) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        // While a mistake is shown, spot highlight takes precedence over muscles.
+        final spotShowing = _controller.mistakeId != null;
+        return SizedBox(
+          height: 36,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            children: [
+              _chip(
+                label: '全部肌群',
+                selected:
+                    !spotShowing && _muscleHighlightEnabled && _selectedMuscle == 0,
+                onTap: () => setState(() {
+                  _controller.compare(null);
+                  _muscleHighlightEnabled = true;
+                  _selectedMuscle = 0;
+                }),
+              ),
+              for (var i = 0; i < exercise.muscles.length; i++) ...[
+                const SizedBox(width: 6),
+                _chip(
+                  label: muscleNameZh(exercise.muscles[i].name),
+                  selected: !spotShowing &&
+                      _muscleHighlightEnabled &&
+                      _selectedMuscle == i + 1,
+                  onTap: () => setState(() {
+                    _controller.compare(null);
+                    _muscleHighlightEnabled = true;
+                    _selectedMuscle = i + 1;
+                  }),
+                ),
+              ],
+              const SizedBox(width: 6),
+              _chip(
+                label: '关闭高亮',
+                selected: !spotShowing && !_muscleHighlightEnabled,
+                onTap: () => setState(() {
+                  _controller.compare(null);
+                  _muscleHighlightEnabled = false;
+                }),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _chip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    Color selectedColor = const Color(0xFF007AFF),
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? selectedColor : const Color(0xFFFFFFFF),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: selected ? selectedColor : const Color(0xFFD8DCE3),
+            width: 0.8,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+            color: selected ? const Color(0xFFFFFFFF) : const Color(0xFF3C3C43),
+          ),
         ),
       ),
     );

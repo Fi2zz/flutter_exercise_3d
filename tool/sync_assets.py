@@ -36,6 +36,28 @@ NAMES_ZH = {
     'barbell-overhead-press': '杠铃推举',
 }
 
+MISTAKE_LABELS_ZH = {
+    'Knees cave in': '膝盖内扣',
+    'Heels come off the floor': '脚跟离地',
+    'Back rounds': '弓背圆背',
+    'Chest falls forward': '身体过度前倾',
+    'Squat is too shallow': '下蹲过浅',
+    'Hips sag': '腰部下塌',
+    'Hips are too high': '臀部过高',
+    'Only half of the way down': '下放不到位',
+    'Elbows flare out': '手肘外展',
+    'Hips come off the bench': '臀部离凳',
+    'Chin stays below the bar': '下巴不过杠',
+    'Legs kick to help': '蹬腿借力',
+    'Chin reaches for the bar': '伸脖子够杠',
+    'Leaning far back': '过度后仰',
+    'Bar stops too high': '拉杆过高',
+    'Shoulders creep up to the ears': '耸肩借力',
+    'Lower back arches': '下背反弓',
+    'Arms stop short': '推起不到位',
+    'Weight drifts forward': '杠铃偏前',
+}
+
 
 def clip_header(path):
     with open(path, 'rb') as f:
@@ -85,6 +107,10 @@ def main():
     for i in DEMO_EXERCISES:
         item = dict(by_id[i])
         item['nameZh'] = NAMES_ZH.get(i, item['name'])
+        item['mistakes'] = [
+            {**m, 'labelZh': MISTAKE_LABELS_ZH.get(m['label'], m['label'])}
+            for m in item.get('mistakes', [])
+        ]
         subset.append(item)
     with open(os.path.join(assets, 'catalog.json'), 'w') as f:
         json.dump(subset, f, ensure_ascii=False, separators=(',', ':'))

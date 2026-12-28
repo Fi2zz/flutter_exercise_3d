@@ -1,13 +1,18 @@
 import 'dart:math' as math;
 
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart';
 import 'package:vector_math/vector_math.dart' as vm;
 
+import 'exercise_catalog.dart';
 import 'exercise_3d_controller.dart';
 import 'exercise_scene_content.dart';
+import 'rig_meta.dart';
+import 'skin_paint_renderer.dart';
 import 'skin_pose.dart';
 import 'ttf_clip.dart';
 
@@ -23,6 +28,9 @@ class Exercise3DPlayer extends StatefulWidget {
     this.controller,
     this.exerciseId = 'bodyweight-squat',
     this.sex = 'male',
+    this.exerciseInfo,
+    this.selectedMuscle = 0,
+    this.muscleHighlightEnabled = true,
   });
 
   final Exercise3DController? controller;
@@ -30,6 +38,13 @@ class Exercise3DPlayer extends StatefulWidget {
 
   /// `'male'` or `'female'`.
   final String sex;
+
+  /// Optional catalog metadata used for muscle shares and mistake regions.
+  final ExerciseInfo? exerciseInfo;
+
+  /// 0 highlights all target muscles; 1..N highlights that 1-based muscle group.
+  final int selectedMuscle;
+  final bool muscleHighlightEnabled;
 
   @override
   State<Exercise3DPlayer> createState() => _Exercise3DPlayerState();
@@ -43,6 +58,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
 
   Scene? _scene;
   ExerciseSceneContent? _content;
+  SkinPaintRenderer? _skinPaint;
   SkinPose? _pose;
   TtfClip? _clip;
   Ticker? _ticker;
@@ -94,10 +110,17 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
       _loading = true;
       _error = null;
       _load();
+    } else if (oldWidget.selectedMuscle != widget.selectedMuscle ||
+        oldWidget.muscleHighlightEnabled != widget.muscleHighlightEnabled ||
+        oldWidget.exerciseInfo != widget.exerciseInfo) {
+      _syncSkinPaintStyle();
+      _applyPose(_controller.frame);
     }
   }
 
   void _teardownScene() {
+    _skinPaint?.dispose();
+    _skinPaint = null;
     final scene = _scene;
     if (scene != null) {
       _content?.dispose(scene);
@@ -141,11 +164,11 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
       _appliedMistakeId = _controller.mistakeId;
       _appliedWrong = _controller.wrong;
       _controller
-        ..resetForm()
         ..clearLoop()
         ..seek(0)
         ..configure(frames: pose.frames, fps: clip.fps, rushes: pose.rushes);
       _applyPose(_controller.frame);
+      unawaited(_initSkinPaint(content, clip, token));
     } catch (error, stack) {
       debugPrint('Exercise3DPlayer load failed: $error\n$stack');
       if (!mounted || token != _loadToken) return;
@@ -153,6 +176,74 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
         _error = error;
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _initSkinPaint(
+    ExerciseSceneContent content,
+    TtfClip clip,
+    int token,
+  ) async {
+    try {
+      final meta = await RigMeta.load(clip.rig);
+      if (!mounted || token != _loadToken || _content != content) return;
+      final muscleOpacity = [
+        for (final m in widget.exerciseInfo?.muscles ?? const <MuscleShare>[])
+          0.8 * m.share,
+      ];
+      final renderer = await SkinPaintRenderer.load(
+        content: content,
+        clip: clip,
+        meta: meta,
+        muscleOpacity: muscleOpacity,
+      );
+      if (!mounted || token != _loadToken || _content != content) {
+        renderer.dispose();
+        return;
+      }
+      _skinPaint = renderer;
+      _syncSkinPaintStyle();
+      _applyPose(_controller.frame);
+    } catch (error, stack) {
+      // Graceful fallback: keep the GLB's built-in skin material.
+      debugPrint('SkinPaint unavailable (using default material): $error\n$stack');
+    }
+  }
+
+  void _syncSkinPaintStyle() {
+    final renderer = _skinPaint;
+    if (renderer == null) return;
+    final muscleOpacity = [
+      for (final m in widget.exerciseInfo?.muscles ?? const <MuscleShare>[])
+        0.8 * m.share,
+    ];
+    renderer.setMuscleStyle(
+      opacity: muscleOpacity,
+      selected: widget.selectedMuscle,
+      enabled: widget.muscleHighlightEnabled,
+    );
+
+    final clip = _clip;
+    final mistakeId = _controller.mistakeId;
+    MistakeInfo? mistake;
+    if (mistakeId != null) {
+      for (final m in widget.exerciseInfo?.mistakes ?? const <MistakeInfo>[]) {
+        if (m.id == mistakeId) {
+          mistake = m;
+          break;
+        }
+      }
+    }
+    final guide = mistakeId != null ? clip?.guides[mistakeId] : null;
+    final radius = (guide?['radius'] as num?)?.toDouble();
+    if (mistakeId != null && radius != null) {
+      renderer.setSpot(
+        region: mistake?.region ?? mistakeId,
+        radius: radius,
+        wrong: _controller.wrong,
+      );
+    } else {
+      renderer.setSpot(region: null, radius: null);
     }
   }
 
@@ -209,11 +300,14 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
 
   void _onControllerChanged() {
     if (!mounted || _content == null) return;
-    if (_controller.mistakeId != _appliedMistakeId ||
-        _controller.wrong != _appliedWrong) {
+    final placeChanged = _controller.mistakeId != _appliedMistakeId;
+    if (placeChanged || _controller.wrong != _appliedWrong) {
       _appliedMistakeId = _controller.mistakeId;
       _appliedWrong = _controller.wrong;
-      _updateGuideCamera();
+      // Like upstream `compare`, only fly the camera to a guide when the
+      // mistake region changes; toggling red/green keeps user's view.
+      if (placeChanged) _updateGuideCamera();
+      _syncSkinPaintStyle();
     }
     _applyPose(_controller.frame);
   }
@@ -270,6 +364,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
     if (pose == null || content == null) return;
     pose.pose(frame.floor(), _controller.weights);
     content.updateJointsAndEquipment();
+    _skinPaint?.update(frame.floor(), pose.now);
   }
 
   @override

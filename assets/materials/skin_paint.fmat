@@ -1,0 +1,32 @@
+material {
+  name: "ExerciseSkinPaint",
+  shading_model: lit,
+  blending: opaque,
+  culling: none,
+  varyings: [ { type: float, name: v_paint } ],
+  attributes: [ { type: float, name: paint } ],
+  parameters: [
+    { type: sampler2d, name: skin_texture, hint: default_white },
+    { type: vec4, name: paint_tint, default: [1.0, 0.1, 0.08, 1.0] },
+    { type: float, name: paint_bias, default: 0.0 },
+    { type: float, name: paint_gain, default: 1.0 },
+    { type: float, name: paint_most, default: 0.8 },
+  ],
+}
+
+vertex {
+  void Vertex(inout VertexInputs vertex) {
+    v_paint = paint;
+  }
+}
+
+fragment {
+  void Surface(inout MaterialInputs material) {
+    vec4 base = texture(skin_texture, GetUV(0));
+    vec3 skin = SRGBToLinear(base.rgb);
+    float mark = smoothstep(0.0, 1.0, clamp(material_params.paint_bias + v_paint * material_params.paint_gain, 0.0, 1.0));
+    material.base_color = vec4(mix(skin, material_params.paint_tint.rgb, material_params.paint_most * mark), 1.0);
+    material.metallic = 0.0;
+    material.roughness = 0.65;
+  }
+}

@@ -15,16 +15,19 @@ import 'ttf_clip.dart';
 class SkinPaintRenderer {
   SkinPaintRenderer._({
     required this.material,
-    required this.texture,
+    required this.muscleTexture,
+    required this.skinTexture,
     required this.musclePaint,
     required this._geometries,
     required this._originalMaterials,
     required this._primitives,
     required List<double> muscleOpacity,
+    required this.useSkinTexture,
   }) : _muscleOpacity = List<double>.of(muscleOpacity);
 
   final FmatMaterial material;
-  final Texture2D texture;
+  final Texture2D muscleTexture;
+  final Texture2D skinTexture;
   final MusclePaint musclePaint;
   final List<Geometry> _geometries;
   final List<Material> _originalMaterials;
@@ -33,6 +36,7 @@ class SkinPaintRenderer {
   List<double> _muscleOpacity;
   int _selectedMuscle = 0;
   bool _musclesEnabled = true;
+  bool useSkinTexture;
 
   String? _spotRegion;
   double? _spotRadius;
@@ -51,20 +55,26 @@ class SkinPaintRenderer {
     required TtfClip clip,
     required RigMeta meta,
     List<double> muscleOpacity = const [],
+    bool useSkinTexture = true,
     String package = 'flutter_exercise_3d',
   }) async {
-    final female = clip.rig.endsWith('-female');
+    final sex = clip.rig.endsWith('-female') ? 'female' : 'male';
     final results = await Future.wait<Object>([
       loadFmatMaterial(
         'assets/materials/skin_paint.fmat',
         package: package,
         bundleName: 'exercise3d',
       ),
-      Texture2D.fromAsset('packages/$package/assets/skins/${female ? 'female' : 'male'}.jpg'),
+      Texture2D.fromAsset('packages/$package/assets/skins/$sex.jpg'),
+      Texture2D.fromAsset('packages/$package/assets/skins/${sex}_skin.jpg'),
     ]);
     final material = results[0] as FmatMaterial;
-    final texture = results[1] as Texture2D;
-    material.parameters.setTextureSource('skin_texture', texture);
+    final muscleTexture = results[1] as Texture2D;
+    final skinTexture = results[2] as Texture2D;
+    material.parameters.setTextureSource(
+      'skin_texture',
+      useSkinTexture ? skinTexture : muscleTexture,
+    );
 
     final meshData = GlbMeshData.parse(content.glbBytes);
     final musclePaint = MusclePaint(clip: clip, meta: meta, mesh: meshData);
@@ -80,12 +90,14 @@ class SkinPaintRenderer {
 
     return SkinPaintRenderer._(
       material: material,
-      texture: texture,
+      muscleTexture: muscleTexture,
+      skinTexture: skinTexture,
       musclePaint: musclePaint,
       geometries: geometries,
       originalMaterials: originalMaterials,
       primitives: primitives,
       muscleOpacity: muscleOpacity,
+      useSkinTexture: useSkinTexture,
     );
   }
 
@@ -93,10 +105,18 @@ class SkinPaintRenderer {
     required List<double> opacity,
     int selected = 0,
     bool enabled = true,
+    bool? useSkinTexture,
   }) {
     _muscleOpacity = List<double>.of(opacity);
     _selectedMuscle = selected;
     _musclesEnabled = enabled;
+    if (useSkinTexture != null && useSkinTexture != this.useSkinTexture) {
+      this.useSkinTexture = useSkinTexture;
+      material.parameters.setTextureSource(
+        'skin_texture',
+        useSkinTexture ? skinTexture : muscleTexture,
+      );
+    }
   }
 
   String? _spotSig;

@@ -31,6 +31,7 @@ class Exercise3DPlayer extends StatefulWidget {
     this.exerciseInfo,
     this.selectedMuscle = 0,
     this.muscleHighlightEnabled = true,
+    this.useSkinTexture = true,
   });
 
   final Exercise3DController? controller;
@@ -45,6 +46,10 @@ class Exercise3DPlayer extends StatefulWidget {
   /// 0 highlights all target muscles; 1..N highlights that 1-based muscle group.
   final int selectedMuscle;
   final bool muscleHighlightEnabled;
+
+  /// Base body texture: `true` uses normal skin albedo, `false` uses the
+  /// upstream anatomical muscle map.
+  final bool useSkinTexture;
 
   @override
   State<Exercise3DPlayer> createState() => _Exercise3DPlayerState();
@@ -112,6 +117,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
       _load();
     } else if (oldWidget.selectedMuscle != widget.selectedMuscle ||
         oldWidget.muscleHighlightEnabled != widget.muscleHighlightEnabled ||
+        oldWidget.useSkinTexture != widget.useSkinTexture ||
         oldWidget.exerciseInfo != widget.exerciseInfo) {
       _syncSkinPaintStyle();
       _applyPose(_controller.frame);
@@ -196,6 +202,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
         clip: clip,
         meta: meta,
         muscleOpacity: muscleOpacity,
+        useSkinTexture: widget.useSkinTexture,
       );
       if (!mounted || token != _loadToken || _content != content) {
         renderer.dispose();
@@ -221,6 +228,7 @@ class _Exercise3DPlayerState extends State<Exercise3DPlayer>
       opacity: muscleOpacity,
       selected: widget.selectedMuscle,
       enabled: widget.muscleHighlightEnabled,
+      useSkinTexture: widget.useSkinTexture,
     );
 
     final clip = _clip;

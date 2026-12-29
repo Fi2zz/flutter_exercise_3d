@@ -31,6 +31,7 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
   late String _sex = widget.initialSex;
   int _selectedMuscle = 0;
   bool _muscleHighlightEnabled = true;
+  bool _useSkinTexture = true;
 
   @override
   void initState() {
@@ -163,14 +164,39 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
                 ],
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '拖动旋转视角，双击复位',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
-                ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 12, 4),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      '拖动旋转视角，双击复位',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF8E8E93)),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 112,
+                    child: CupertinoSlidingSegmentedControl<bool>(
+                      groupValue: _useSkinTexture,
+                      padding: const EdgeInsets.all(2),
+                      onValueChanged: (value) {
+                        if (value != null) {
+                          setState(() => _useSkinTexture = value);
+                        }
+                      },
+                      children: const {
+                        true: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 2),
+                          child: Text('皮肤', style: TextStyle(fontSize: 12)),
+                        ),
+                        false: Padding(
+                          padding: EdgeInsets.symmetric(vertical: 2),
+                          child: Text('肌肉', style: TextStyle(fontSize: 12)),
+                        ),
+                      },
+                    ),
+                  ),
+                ],
               ),
             ),
             Expanded(
@@ -181,6 +207,7 @@ class _Exercise3DDemoPageState extends State<Exercise3DDemoPage> {
                 exerciseInfo: current,
                 selectedMuscle: _selectedMuscle,
                 muscleHighlightEnabled: _muscleHighlightEnabled,
+                useSkinTexture: _useSkinTexture,
               ),
             ),
             if (current != null) _mistakeRow(current),
